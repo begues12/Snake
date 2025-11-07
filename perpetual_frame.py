@@ -93,8 +93,8 @@ class PerpetualMultiSpeciesFrame:
         
         # GPIO para botón físico
         self.gpio_initialized = False
-        self.button_pin = self.config.hardware.button_pin
-        self.led_pin = self.config.hardware.led_pin
+        self.button_pin = 18  # Pin GPIO por defecto
+        self.led_pin = 16     # Pin LED por defecto
         
         # Estadísticas extendidas para el cuadro
         self.session_stats = {
@@ -333,11 +333,18 @@ class PerpetualMultiSpeciesFrame:
         """Actualiza estadísticas de la sesión"""
         self.session_stats['total_uptime'] = datetime.now() - self.session_stats['session_start']
         
-        if self.stats['generation'] > self.session_stats['generations_today']:
-            self.session_stats['generations_today'] = self.stats['generation']
+        if self.current_generation > self.session_stats['generations_today']:
+            self.session_stats['generations_today'] = self.current_generation
         
-        if self.stats['best_fitness'] > self.session_stats['best_fitness_today']:
-            self.session_stats['best_fitness_today'] = self.stats['best_fitness']
+        # Encontrar la mejor fitness entre todas las especies
+        if self.trainer and hasattr(self.trainer, 'generation_stats'):
+            best_fitness = 0.0
+            for species_stats in self.trainer.generation_stats.values():
+                if species_stats.get('best_fitness', 0) > best_fitness:
+                    best_fitness = species_stats.get('best_fitness', 0)
+            
+            if best_fitness > self.session_stats['best_fitness_today']:
+                self.session_stats['best_fitness_today'] = best_fitness
     
     def draw_perpetual_info(self):
         """Dibuja información específica del modo perpetuo"""
@@ -631,8 +638,8 @@ class PerpetualMultiSpeciesFrame:
         self.running = False
     
     def run_perpetual(self):
-        """Bucle principal perpetuo"""
-        print("🚀 Iniciando modo perpetuo...")
+        """Bucle principal perpetuo multi-especie"""
+        print("🚀 Iniciando modo perpetuo multi-especie...")
         
         last_temperature_check = 0
         last_session_update = 0
@@ -672,10 +679,13 @@ class PerpetualMultiSpeciesFrame:
                         if event.key == pygame.K_SPACE:
                             self.button_pressed = False
                 
-                # Verificar temperatura cada 30 segundos
+                # Verificar temperatura cada 30 segundos (solo en Raspberry Pi)
                 if current_time - last_temperature_check > 30:
-                    if not self.check_system_temperature():
-                        self.cooling_break()
+                    try:
+                        if not self.check_system_temperature():
+                            self.cooling_break()
+                    except:
+                        pass  # No es crítico si no se puede leer temperatura
                     last_temperature_check = current_time
                 
                 # Actualizar LED cada segundo
@@ -689,9 +699,12 @@ class PerpetualMultiSpeciesFrame:
                     last_session_update = current_time
                 
                 # Auto-iniciar si está inactivo
-                self.auto_start_if_idle()
+                try:
+                    self.auto_start_if_idle()
+                except:
+                    pass  # No crítico
                 
-                # Entrenamiento (solo si no está en cooling break)
+                # Entrenamiento multi-especie (solo si no está en cooling break)
                 if (self.training_active and not self.training_paused and 
                     not self.cooling_break_active):
                     # Entrenar en hilo separado para no bloquear UI
@@ -700,8 +713,10 @@ class PerpetualMultiSpeciesFrame:
                         self._training_thread.daemon = True
                         self._training_thread.start()
                 
-                # Actualizar juego demo
-                if self.demo_game and self.current_ai and not self.cooling_break_active:
+                # Actualizar juego demo cada 5 segundos
+                if (self.demo_game and self.trainer and 
+                    not self.cooling_break_active and
+                    int(current_time) % 5 == 0):
                     self.update_demo_game()
                 
                 # Renderizado
@@ -710,17 +725,16 @@ class PerpetualMultiSpeciesFrame:
                 self.draw_stats_panel()
                 self.draw_perpetual_info()
                 
-                # FPS counter si está habilitado
-                if self.config.display.show_fps:
-                    fps = self.clock.get_fps()
-                    fps_text = self.font_small.render(f"FPS: {fps:.0f}", True, self.colors['text_secondary'])
-                    self.screen.blit(fps_text, (10, self.WINDOW_HEIGHT - 20))
+                # FPS counter
+                fps = self.clock.get_fps()
+                fps_text = self.font_small.render(f"FPS: {fps:.0f}", True, self.colors['text_secondary'])
+                self.screen.blit(fps_text, (10, self.WINDOW_HEIGHT - 20))
                 
                 pygame.display.flip()
-                self.clock.tick(self.config.display.target_fps)
+                self.clock.tick(60)  # 60 FPS
                 
-                # Guardado automático
-                if current_time - self.last_save_time > self.config.display.auto_save_interval:
+                # Guardado automático cada 5 minutos
+                if current_time - self.last_save_time > 300:
                     self.save_session()
                     self.last_save_time = current_time
             
@@ -734,9 +748,48 @@ class PerpetualMultiSpeciesFrame:
         print("🛑 Saliendo del modo perpetuo...")
         self.cleanup()
     
+    def auto_start_if_idle(self):
+        """Inicia automáticamente el entrenamiento si está inactivo mucho tiempo"""
+        if not self.auto_restart_training:
+            return
+        
+        current_time = time.time()
+        idle_time = current_time - self.last_activity_time
+        
+        if (idle_time > self.max_idle_time and 
+            not self.training_active and 
+            not self.cooling_break_active):
+            
+            print(f"⏰ Auto-iniciando entrenamiento después de {idle_time:.0f}s de inactividad")
+            self.start_training()
+            self.session_stats['auto_restarts'] += 1
+            self.last_activity_time = current_time
+    
+    def check_system_temperature(self):
+        """Verifica la temperatura del sistema"""
+        try:
+            # Leer temperatura de la CPU en Raspberry Pi
+            with open('/sys/class/thermal/thermal_zone0/temp', 'r') as f:
+                temp_str = f.read().strip()
+                temp_celsius = int(temp_str) / 1000.0
+            
+            self.temperature_checks += 1
+            
+            if temp_celsius > 75.0:  # Umbral de temperatura
+                print(f"🌡️  Temperatura alta: {temp_celsius:.1f}°C - Activando cooling break")
+                return False
+            
+            return True
+            
+        except Exception:
+            return True  # Si no se puede leer, asumir que está bien
+    
     def cleanup(self):
         """Limpia recursos al salir"""
         print("🧹 Limpiando recursos...")
+        
+        # Detener entrenamiento
+        self.stop_training()
         
         # Guardar sesión final
         self.save_session()
@@ -767,8 +820,8 @@ def main():
     print()
     
     try:
-        # Crear y ejecutar cuadro perpetuo
-        frame = PerpetualEvolutionaryFrame()
+        # Crear y ejecutar cuadro perpetuo multi-especie
+        frame = PerpetualMultiSpeciesFrame()
         
         print("🎮 Controles disponibles:")
         print("   - Botón físico o ESPACIO: Iniciar/Pausar")
