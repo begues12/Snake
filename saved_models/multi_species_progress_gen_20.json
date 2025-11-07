@@ -1,0 +1,47 @@
+{
+  "generation": 20,
+  "species_stats": {
+    "Roja": {
+      "generation": 0,
+      "best_fitness": 0.0,
+      "avg_fitness": 0.0,
+      "species_count": 1,
+      "wins": 0,
+      "foods_eaten": 0,
+      "kills": 0
+    },
+    "Azul": {
+      "generation": 0,
+      "best_fitness": 0.0,
+      "avg_fitness": 0.0,
+      "species_count": 1,
+      "wins": 0,
+      "foods_eaten": 0,
+      "kills": 0
+    },
+    "Verde": {
+      "generation": 0,
+      "best_fitness": 0.0,
+      "avg_fitness": 0.0,
+      "species_count": 1,
+      "wins": 0,
+      "foods_eaten": 0,
+      "kills": 0
+    },
+    "Amarilla": {
+      "generation": 0,
+      "best_fitness": 0.0,
+      "avg_fitness": 0.0,
+      "species_count": 1,
+      "wins": 0,
+      "foods_eaten": 0,
+      "kills": 0
+    }
+  },
+  "best_genomes": {
+    "Roja": null,
+    "Azul": null,
+    "Verde": null,
+    "Amarilla": null
+  }
+}
